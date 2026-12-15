@@ -1,0 +1,15 @@
+# Entorno y cachés de Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Datos del estudio: NUNCA se suben
+datos/
+resultados*.csv
+*_privado*
+*.csv
+!dominios_ejemplo.csv
+
+# Sistema
+.DS_Store
+Thumbs.db
