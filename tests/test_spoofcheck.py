@@ -125,3 +125,18 @@ def test_canario_detecta_dns_roto():
     assert sc.comprobar_dns_funciona(FakeDNS()) is False
     ok = FakeDNS(txt={"_dmarc.google.com": ["v=DMARC1; p=reject"]})
     assert sc.comprobar_dns_funciona(ok) is True
+
+
+def test_opcion_dns_no_se_come_el_subcomando(monkeypatch):
+    usados = {}
+
+    class DNSFalso(FakeDNS):
+        def __init__(self, timeout=5.0, nameservers=None):
+            super().__init__()
+            usados["ns"] = nameservers
+
+    monkeypatch.setattr(sc, "DNSClient", DNSFalso)
+    monkeypatch.setattr(sc, "comprobar_dns_funciona", lambda dns: True)
+    sc.main(["--dns", "1.1.1.1,9.9.9.9", "--dns", "8.8.8.8",
+             "dominio", "ejemplo.es", "--json"])
+    assert usados["ns"] == ["1.1.1.1", "9.9.9.9", "8.8.8.8"]
