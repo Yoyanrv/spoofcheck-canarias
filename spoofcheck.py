@@ -518,10 +518,24 @@ def ejecutar_lote(dns, filas_in, hilos: int, pausa: float, probar_dkim: bool):
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+def _lista_dns(valor: str) -> list[str]:
+    """Convierte '1.1.1.1,9.9.9.9' en ['1.1.1.1', '9.9.9.9'].
+
+    Usamos comas (y no nargs="*") para que --dns no se trague el subcomando
+    que va detrás, como en: --dns 1.1.1.1 dominio ejemplo.es
+    """
+    servidores = [x.strip() for x in valor.split(",") if x.strip()]
+    if not servidores:
+        raise argparse.ArgumentTypeError("indica al menos un servidor DNS")
+    return servidores
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="¿Pueden suplantar a tu empresa por email?")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    ap.add_argument("--dns", nargs="*", help="Servidores DNS a usar (p. ej. 1.1.1.1 9.9.9.9)")
+    ap.add_argument("--dns", type=_lista_dns, action="extend", default=None,
+                    help="Servidores DNS separados por comas (p. ej. 1.1.1.1,9.9.9.9). "
+                         "También se puede repetir: --dns 1.1.1.1 --dns 9.9.9.9")
     ap.add_argument("--timeout", type=float, default=5.0)
     ap.add_argument("--sin-canario", action="store_true",
                     help="No comprobar al inicio que el DNS responde bien")
@@ -546,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     if not a.sin_canario and not comprobar_dns_funciona(dns):
         print("ERROR: el DNS no devuelve registros DMARC de dominios conocidos "
               f"({', '.join(CANARIOS)}).\nTu red puede estar filtrando DNS; prueba con "
-              "--dns 1.1.1.1 9.9.9.9. Sin esto, todos los resultados serían falsos.",
+              "--dns 1.1.1.1,9.9.9.9. Sin esto, todos los resultados serían falsos.",
               file=sys.stderr)
         return 3
 

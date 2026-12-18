@@ -1,5 +1,7 @@
 # SpoofCheck Canarias 🔴🟡🟢
 
+[![Tests](https://github.com/Yoyanrv/spoofcheck-canarias/actions/workflows/tests.yml/badge.svg)](https://github.com/Yoyanrv/spoofcheck-canarias/actions/workflows/tests.yml) ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-green)
+
 **¿Pueden suplantar a tu empresa por email?**
 
 Herramienta en Python que revisa los registros DNS públicos de un dominio (SPF, DMARC, DKIM, MTA-STS y TLS-RPT) y te dice, en lenguaje claro, si alguien podría enviar correos haciéndose pasar por esa empresa.
@@ -39,7 +41,7 @@ python spoofcheck.py dominio miempresa.es
     - DMARC sin 'rua': la empresa no recibe informes de quién envía en su nombre.
 ```
 
-Opciones útiles: `--json` para obtener JSON, y `--dns 1.1.1.1 9.9.9.9` si tu red filtra el DNS.
+Opciones útiles: `--json` para obtener JSON, y `--dns 1.1.1.1,9.9.9.9` si tu red filtra el DNS (va antes del subcomando: `python spoofcheck.py --dns 1.1.1.1,9.9.9.9 dominio miempresa.es`).
 
 ### Analizar un lote (para estudios)
 
@@ -95,6 +97,6 @@ python -m pytest -q
 
 ## Autor
 
-**Johan Rodríguez Velázquez**, técnico de ciberseguridad en Gran Canaria. [LinkedIn](#) · [GitHub](https://github.com/Yoyanrv)
+**Johan Rodríguez Velázquez**, técnico de ciberseguridad en Gran Canaria. [LinkedIn](https://www.linkedin.com/in/johanrove/) · [GitHub](https://github.com/Yoyanrv)
 
 Licencia MIT.
