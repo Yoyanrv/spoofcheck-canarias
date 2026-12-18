@@ -97,6 +97,6 @@ python -m pytest -q
 
 ## Autor
 
-**Johan Rodríguez Velázquez**, técnico de ciberseguridad en Gran Canaria. [LinkedIn](#) · [GitHub](https://github.com/Yoyanrv)
+**Johan Rodríguez Velázquez**, técnico de ciberseguridad en Gran Canaria. [LinkedIn](https://www.linkedin.com/in/johanrove/) · [GitHub](https://github.com/Yoyanrv)
 
 Licencia MIT.
