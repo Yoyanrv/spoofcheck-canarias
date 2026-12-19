@@ -8,6 +8,8 @@ Herramienta en Python que revisa los registros DNS públicos de un dominio (SPF,
 
 El fraude del CEO, las facturas falsas con un IBAN cambiado y el phishing "de tu banco" o "de tu proveedor" funcionan porque muchos dominios no tienen una política DMARC que bloquee los correos falsos.
 
+📊 **Primeros resultados:** casi 9 de cada 10 pymes canarias analizadas pueden ser suplantadas por email. [Ver el piloto de diciembre de 2026](docs/resultados/piloto-2026-12.md).
+
 > **Solo hace consultas DNS públicas.** Son las mismas que hace cualquier servidor de correo al recibir un email. No escanea puertos, no se conecta a los servidores de la empresa y no envía correos.
 
 ---
