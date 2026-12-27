@@ -9,6 +9,12 @@ resultados*.csv
 *_privado*
 *.csv
 !dominios_ejemplo.csv
+informe*.html
+
+# Empaquetado
+build/
+dist/
+*.egg-info/
 
 # Sistema
 .DS_Store

@@ -3,7 +3,7 @@
 spoofcheck.py — ¿Pueden suplantar a tu empresa por email?
 
 Revisa los registros DNS PÚBLICOS de un dominio (SPF, DMARC, DKIM, MTA-STS,
-TLS-RPT y MX) y dice si alguien podría enviar correos haciéndose pasar por él.
+TLS-RPT, BIMI y MX) y dice si alguien podría enviar correos haciéndose pasar por él.
 
 Solo hace consultas DNS normales, las mismas que hace cualquier servidor de
 correo del mundo al recibir un email. No escanea puertos, no se conecta a los
@@ -13,6 +13,9 @@ Uso:
     # Un solo dominio, con explicación en lenguaje claro
     python spoofcheck.py dominio miempresa.es
 
+    # Lo mismo, guardando además un informe HTML para abrir en el navegador
+    python spoofcheck.py dominio miempresa.es --html informe.html
+
     # Lote de dominios para el estudio (CSV con columna "dominio")
     python spoofcheck.py lote dominios.csv --salida resultados.csv \
         --resumen resumen.md --agrupar sector isla
@@ -21,7 +24,10 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import csv
+import html
 import json
 import re
 import sys
@@ -29,15 +35,27 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
+from datetime import date
+from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # Selectores DKIM habituales (Google Workspace, Microsoft 365, cPanel, etc.).
 # DKIM no se puede enumerar: si no lo encontramos NO significa que no exista.
 SELECTORES_DKIM = [
-    "default", "google", "selector1", "selector2", "k1", "k2", "k3",
-    "mail", "dkim", "s1", "s2", "smtp", "mx", "email", "key1",
+    # Genéricos y de hosting (cPanel, Plesk...)
+    "default", "dkim", "dkim1", "mail", "email", "smtp", "mx", "key1", "s1", "s2",
+    "s1024", "s2048",
+    # Google Workspace y Microsoft 365
+    "google", "selector1", "selector2",
+    # Servicios de envío y otros proveedores de correo
+    "k1", "k2", "k3",                                   # Mailchimp y otros
+    "mandrill", "mailjet", "hs1", "hs2",                # Mandrill, Mailjet, HubSpot
+    "zoho", "zmail",                                    # Zoho Mail
+    "protonmail", "protonmail2", "protonmail3",         # Proton Mail
+    "everlytickey1", "everlytickey2", "mxvault",        # Everlytic, MXroute
 ]
+DKIM_MIN_BITS = 1024  # RFC 8301: las claves RSA más cortas se deben ignorar
 
 SPF_MAX_LOOKUPS = 10  # límite del RFC 7208
 
@@ -124,6 +142,13 @@ class DMARCResult:
 
 
 @dataclass
+class DKIMClave:
+    selector: str
+    tipo: str = "rsa"                # rsa | ed25519
+    bits: int = 0                    # 0 = no se ha podido medir
+
+
+@dataclass
 class Resultado:
     dominio: str
     veredicto: str = ""              # protegido | parcial | suplantable | error
@@ -132,8 +157,10 @@ class Resultado:
     spf: SPFResult = field(default_factory=SPFResult)
     dmarc: DMARCResult = field(default_factory=DMARCResult)
     dkim_selectores: list[str] = field(default_factory=list)
+    dkim_claves: list[DKIMClave] = field(default_factory=list)
     mta_sts: bool = False
     tls_rpt: bool = False
+    bimi: bool = False
     avisos: list[str] = field(default_factory=list)
     error: str = ""
 
@@ -284,6 +311,63 @@ def analizar_dmarc(txts: list[str]) -> DMARCResult:
 
 
 # --------------------------------------------------------------------------- #
+# DKIM
+# --------------------------------------------------------------------------- #
+def _leer_der(datos: bytes, pos: int = 0):
+    """Lee un elemento DER (tipo, contenido, siguiente posición).
+
+    DER es el formato binario en el que va la clave pública dentro del
+    registro DKIM: una lista de bloques "tipo + longitud + contenido".
+    """
+    tipo = datos[pos]
+    largo = datos[pos + 1]
+    pos += 2
+    if largo & 0x80:                      # longitud en varios bytes
+        n = largo & 0x7F
+        largo = int.from_bytes(datos[pos:pos + n], "big")
+        pos += n
+    if pos + largo > len(datos):
+        raise ValueError("DER truncado")
+    return tipo, datos[pos:pos + largo], pos + largo
+
+
+def _entero_mas_grande(datos: bytes) -> int:
+    """Recorre el DER y devuelve el INTEGER más grande (el módulo RSA)."""
+    mayor, pos = 0, 0
+    while pos < len(datos):
+        tipo, contenido, pos = _leer_der(datos, pos)
+        if tipo == 0x02:                                   # INTEGER
+            mayor = max(mayor, int.from_bytes(contenido, "big"))
+        elif tipo == 0x30:                                 # SEQUENCE
+            mayor = max(mayor, _entero_mas_grande(contenido))
+        elif tipo == 0x03 and contenido:                   # BIT STRING
+            try:
+                mayor = max(mayor, _entero_mas_grande(contenido[1:]))
+            except (ValueError, IndexError):
+                pass
+    return mayor
+
+
+def analizar_clave_dkim(selector: str, registro: str) -> DKIMClave | None:
+    """Devuelve la clave del registro DKIM, o None si no es DKIM o está revocada
+    (una 'p=' vacía significa que esa clave ya no se usa)."""
+    tags = _tags(registro)
+    p = re.sub(r"\s+", "", tags.get("p", ""))
+    es_dkim = "v=dkim1" in registro.lower().replace(" ", "") or "k" in tags or len(p) > 100
+    if not es_dkim or not p:
+        return None
+    tipo = tags.get("k", "rsa").lower() or "rsa"
+    if tipo == "ed25519":
+        return DKIMClave(selector, "ed25519", 256)
+    try:
+        der = base64.b64decode(p + "=" * (-len(p) % 4))
+        bits = _entero_mas_grande(der).bit_length()
+    except (binascii.Error, ValueError, IndexError):
+        bits = 0
+    return DKIMClave(selector, tipo, bits)
+
+
+# --------------------------------------------------------------------------- #
 # Veredicto
 # --------------------------------------------------------------------------- #
 def calcular_veredicto(dmarc: DMARCResult) -> str:
@@ -312,15 +396,20 @@ def analizar_dominio(dns, dominio: str, probar_dkim: bool = True) -> Resultado:
         res.dmarc = analizar_dmarc(dns.txt(f"_dmarc.{dominio}"))
         res.mta_sts = any(t.lower().startswith("v=stsv1") for t in dns.txt(f"_mta-sts.{dominio}"))
         res.tls_rpt = any(t.lower().startswith("v=tlsrptv1") for t in dns.txt(f"_smtp._tls.{dominio}"))
+        res.bimi = any(t.lower().replace(" ", "").startswith("v=bimi1")
+                       for t in dns.txt(f"default._bimi.{dominio}"))
         if probar_dkim:
             for sel in SELECTORES_DKIM:
                 try:
                     txt = dns.txt(f"{sel}._domainkey.{dominio}")
                 except DNSError:
                     continue
-                if any("p=" in t and ("v=dkim1" in t.lower() or "k=" in t.lower() or len(t) > 100)
-                       for t in txt):
-                    res.dkim_selectores.append(sel)
+                for t in txt:
+                    clave = analizar_clave_dkim(sel, t)
+                    if clave:
+                        res.dkim_selectores.append(sel)
+                        res.dkim_claves.append(clave)
+                        break
     except DNSError as e:
         res.veredicto = "error"
         res.error = str(e)
@@ -330,6 +419,15 @@ def analizar_dominio(dns, dominio: str, probar_dkim: bool = True) -> Resultado:
     res.avisos = res.spf.avisos + res.dmarc.avisos
     if res.spf.estado == "ausente":
         res.avisos.append("Sin SPF: no declara qué servidores pueden enviar su correo.")
+    for c in res.dkim_claves:
+        if c.tipo == "rsa" and 0 < c.bits < DKIM_MIN_BITS:
+            res.avisos.append(
+                f"La clave DKIM '{c.selector}' es de {c.bits} bits: es débil y muchos "
+                f"receptores la ignoran (mínimo {DKIM_MIN_BITS}, recomendado 2048)."
+            )
+    if res.bimi and res.veredicto != "protegido":
+        res.avisos.append("Publica BIMI (logo en el correo), pero BIMI solo funciona con "
+                          "DMARC en 'quarantine' o 'reject'.")
     if not res.tiene_mx:
         res.avisos.append(
             "El dominio no recibe correo (sin MX). Aun así se puede suplantar: "
@@ -362,11 +460,129 @@ def informe_texto(r: Resultado) -> str:
         l.append(f"              all='{r.spf.all or '—'}'  consultas DNS={r.spf.lookups}/{SPF_MAX_LOOKUPS}")
     l.append(f"   DMARC    : {r.dmarc.estado}" + (f"  ({r.dmarc.registro})" if r.dmarc.registro else ""))
     l.append(f"   DKIM     : {', '.join(r.dkim_selectores) if r.dkim_selectores else 'no encontrado en selectores comunes (no concluyente)'}")
-    l.append(f"   MTA-STS  : {'sí' if r.mta_sts else 'no'}    TLS-RPT: {'sí' if r.tls_rpt else 'no'}")
+    for c in r.dkim_claves:
+        l.append(f"              {c.selector}: {c.tipo} {c.bits or '?'} bits")
+    l.append(f"   MTA-STS  : {'sí' if r.mta_sts else 'no'}    TLS-RPT: {'sí' if r.tls_rpt else 'no'}"
+             f"    BIMI: {'sí' if r.bimi else 'no'}")
     if r.avisos:
         l.append("\n   Qué revisar:")
         l += [f"    - {a}" for a in r.avisos]
     return "\n".join(l)
+
+
+# --------------------------------------------------------------------------- #
+# Salida: informe HTML (un archivo que se abre en el navegador)
+# --------------------------------------------------------------------------- #
+COLORES = {"protegido": "#1a7f37", "parcial": "#b58100", "suplantable": "#cf222e", "error": "#6e7781"}
+
+PASOS_ARREGLO = {
+    "spf": "SPF: publica un único registro con todos los servicios que envían correo "
+           "en tu nombre, acabado en ~all o -all.",
+    "dkim": "DKIM: actívalo en tu proveedor de correo (Microsoft 365, Google Workspace, "
+            "tu hosting...) con una clave de 2048 bits.",
+    "dmarc_empezar": "DMARC: empieza con v=DMARC1; p=none; rua=mailto:dmarc@tudominio y "
+                     "revisa los informes durante 2-4 semanas.",
+    "dmarc_subir": "DMARC: cuando los informes estén limpios, sube a p=quarantine y "
+                   "después a p=reject.",
+}
+
+
+def _pasos(r: Resultado) -> list[str]:
+    pasos = []
+    if r.spf.estado != "ok" or r.spf.all in ("+", "?", ""):
+        pasos.append(PASOS_ARREGLO["spf"])
+    if not r.dkim_claves or any(c.tipo == "rsa" and 0 < c.bits < 2048 for c in r.dkim_claves):
+        pasos.append(PASOS_ARREGLO["dkim"])
+    if r.dmarc.estado != "ok":
+        pasos.append(PASOS_ARREGLO["dmarc_empezar"])
+    if r.veredicto in ("suplantable", "parcial") and r.dmarc.estado == "ok":
+        pasos.append(PASOS_ARREGLO["dmarc_subir"])
+    return pasos
+
+
+def _tarjeta_html(r: Resultado) -> str:
+    e = html.escape
+    color = COLORES[r.veredicto]
+    partes = [
+        f'<section class="tarjeta" style="border-left-color:{color}">',
+        f'<h2>{ICONOS[r.veredicto]} {e(r.dominio)}</h2>',
+        f'<p class="veredicto" style="color:{color}">{e(FRASES[r.veredicto])}</p>',
+    ]
+    if r.error:
+        partes += [f"<p>Error: {e(r.error)}</p>", "</section>"]
+        return "\n".join(partes)
+
+    def fila(nombre: str, valor: str, detalle: str = "") -> str:
+        extra = f"<br><code>{e(detalle)}</code>" if detalle else ""
+        return f"<tr><th>{nombre}</th><td>{e(valor)}{extra}</td></tr>"
+
+    if r.dkim_claves:
+        dkim = ", ".join(f"{c.selector} ({c.tipo} {c.bits or '?'} bits)" for c in r.dkim_claves)
+    else:
+        dkim = "No encontrado en selectores habituales (no concluyente)"
+    spf = r.spf.estado
+    if r.spf.estado == "ok":
+        spf += f" · all='{r.spf.all or '—'}' · {r.spf.lookups}/{SPF_MAX_LOOKUPS} consultas DNS"
+    dmarc = r.dmarc.estado + (f" · p={r.dmarc.politica}" if r.dmarc.politica else "")
+    partes += [
+        "<table>",
+        fila("MX", ", ".join(r.mx) if r.mx else "ninguno"),
+        fila("SPF", spf, r.spf.registro),
+        fila("DMARC", dmarc, r.dmarc.registro),
+        fila("DKIM", dkim),
+        fila("MTA-STS", "sí" if r.mta_sts else "no"),
+        fila("TLS-RPT", "sí" if r.tls_rpt else "no"),
+        fila("BIMI", "sí" if r.bimi else "no"),
+        "</table>",
+    ]
+    if r.avisos:
+        partes.append("<h3>Qué revisar</h3><ul>")
+        partes += [f"<li>{e(a)}</li>" for a in r.avisos]
+        partes.append("</ul>")
+    pasos = _pasos(r)
+    if pasos:
+        partes.append("<h3>Cómo arreglarlo</h3><ol>")
+        partes += [f"<li>{e(p)}</li>" for p in pasos]
+        partes.append("</ol>")
+    partes.append("</section>")
+    return "\n".join(partes)
+
+
+def informe_html(resultados: list[Resultado], fecha: str | None = None) -> str:
+    """Página HTML autónoma (sin enlaces externos) con el resultado de cada dominio."""
+    fecha = fecha or date.today().isoformat()
+    tarjetas = "\n".join(_tarjeta_html(r) for r in resultados)
+    return f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informe spoofcheck · {fecha}</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto;
+         padding: 0 1rem; color: #1f2328; background: #f6f8fa; }}
+  .tarjeta {{ background: #fff; border: 1px solid #d0d7de; border-left: 6px solid;
+             border-radius: 8px; padding: 1rem 1.5rem; margin: 1.5rem 0; }}
+  .veredicto {{ font-weight: 600; }}
+  table {{ border-collapse: collapse; width: 100%; }}
+  th, td {{ text-align: left; vertical-align: top; padding: .4rem .6rem;
+           border-bottom: 1px solid #eaeef2; }}
+  th {{ width: 7rem; }}
+  code {{ font-size: .85em; color: #57606a; word-break: break-all; }}
+  footer {{ color: #57606a; font-size: .85em; margin-top: 2rem; }}
+</style>
+</head>
+<body>
+<h1>¿Pueden suplantar este dominio por email?</h1>
+<p>Informe generado el {fecha} con spoofcheck {__version__}.</p>
+{tarjetas}
+<footer>
+  Solo se han hecho consultas DNS públicas: no se ha escaneado ni contactado ningún servidor.
+  DKIM no se puede enumerar, así que «no encontrado» no significa que no exista.
+</footer>
+</body>
+</html>
+"""
 
 
 # --------------------------------------------------------------------------- #
@@ -375,7 +591,7 @@ def informe_texto(r: Resultado) -> str:
 COLUMNAS_CSV = [
     "dominio", "veredicto", "tiene_mx", "spf_estado", "spf_all", "spf_lookups",
     "dmarc_estado", "dmarc_politica", "dmarc_sp", "dmarc_pct", "dmarc_rua",
-    "dkim_selectores", "mta_sts", "tls_rpt", "avisos", "error",
+    "dkim_selectores", "dkim_bits_min", "mta_sts", "tls_rpt", "bimi", "avisos", "error",
 ]
 
 
@@ -387,7 +603,8 @@ def fila_csv(r: Resultado, extra: dict[str, str]) -> dict[str, str]:
         "dmarc_estado": r.dmarc.estado, "dmarc_politica": r.dmarc.politica,
         "dmarc_sp": r.dmarc.politica_subdominios, "dmarc_pct": r.dmarc.pct,
         "dmarc_rua": r.dmarc.rua, "dkim_selectores": " ".join(r.dkim_selectores),
-        "mta_sts": r.mta_sts, "tls_rpt": r.tls_rpt,
+        "dkim_bits_min": min((c.bits for c in r.dkim_claves if c.bits), default=""),
+        "mta_sts": r.mta_sts, "tls_rpt": r.tls_rpt, "bimi": r.bimi,
         "avisos": " | ".join(r.avisos), "error": r.error,
     })
     return fila
@@ -425,6 +642,11 @@ def resumen_markdown(filas: list[dict], agrupar: list[str], min_grupo: int = 5) 
     rua = sum(1 for f in validas if str(f["dmarc_rua"]) == "True")
     sts = sum(1 for f in validas if str(f["mta_sts"]) == "True")
     sin_mx = sum(1 for f in validas if str(f["tiene_mx"]) == "False")
+    dkim = sum(1 for f in validas if f.get("dkim_selectores"))
+    dkim_debil = sum(1 for f in validas
+                     if str(f.get("dkim_bits_min") or "").isdigit()
+                     and int(f["dkim_bits_min"]) < DKIM_MIN_BITS)
+    bimi = sum(1 for f in validas if str(f.get("bimi")) == "True")
 
     out += [
         "", "## SPF", "",
@@ -446,7 +668,10 @@ def resumen_markdown(filas: list[dict], agrupar: list[str], min_grupo: int = 5) 
     out += [
         f"| Con informes (rua) | {rua} | {_pct(rua, n)} |",
         "", "## Otros", "",
+        f"- DKIM encontrado en selectores habituales: {dkim} ({_pct(dkim, n)})",
+        f"- Claves DKIM débiles (menos de {DKIM_MIN_BITS} bits): {dkim_debil} ({_pct(dkim_debil, n)})",
         f"- MTA-STS publicado: {sts} ({_pct(sts, n)})",
+        f"- BIMI publicado: {bimi} ({_pct(bimi, n)})",
         f"- Dominios sin MX (no reciben correo): {sin_mx} ({_pct(sin_mx, n)})",
     ]
 
@@ -530,6 +755,21 @@ def _lista_dns(valor: str) -> list[str]:
     return servidores
 
 
+def ruta_salida(ruta: str, extensiones: tuple[str, ...]) -> Path:
+    """Comprueba una ruta de salida antes de escribir en ella.
+
+    Solo acepta las extensiones esperadas (así un error al escribir, como
+    --html spoofcheck.py, no machaca el propio programa ni otros archivos)
+    y exige que la carpeta de destino ya exista.
+    """
+    destino = Path(ruta).expanduser().resolve()
+    if destino.suffix.lower() not in extensiones:
+        raise SystemExit(f"La salida '{ruta}' debe terminar en {' o '.join(extensiones)}.")
+    if destino.is_dir() or not destino.parent.is_dir():
+        raise SystemExit(f"No se puede escribir en '{ruta}': revisa la carpeta.")
+    return destino
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="¿Pueden suplantar a tu empresa por email?")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -544,6 +784,8 @@ def main(argv: list[str] | None = None) -> int:
     p1 = sub.add_parser("dominio", help="Comprobar uno o varios dominios y explicarlo")
     p1.add_argument("dominios", nargs="+")
     p1.add_argument("--json", action="store_true", help="Salida en JSON")
+    p1.add_argument("--html", metavar="ARCHIVO",
+                    help="Guardar además un informe HTML (p. ej. informe.html)")
 
     p2 = sub.add_parser("lote", help="Analizar un CSV de dominios para el estudio")
     p2.add_argument("csv", help="CSV con columna 'dominio' (y opcionales: sector, isla...)")
@@ -556,6 +798,12 @@ def main(argv: list[str] | None = None) -> int:
     p2.add_argument("--sin-dkim", action="store_true", help="No probar selectores DKIM (más rápido)")
 
     a = ap.parse_args(argv)
+    # Validar las rutas de salida antes de hacer ninguna consulta DNS
+    if a.modo == "dominio" and a.html:
+        a.html = ruta_salida(a.html, (".html", ".htm"))
+    if a.modo == "lote":
+        a.salida = ruta_salida(a.salida, (".csv",))
+        a.resumen = ruta_salida(a.resumen, (".md",))
     dns = DNSClient(timeout=a.timeout, nameservers=a.dns)
     if not a.sin_canario and not comprobar_dns_funciona(dns):
         print("ERROR: el DNS no devuelve registros DMARC de dominios conocidos "
@@ -565,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     if a.modo == "dominio":
-        salida_json, peor = [], 0
+        salida_json, resultados, peor = [], [], 0
         for bruto in a.dominios:
             d = normalizar_dominio(bruto)
             if not d:
@@ -573,6 +821,7 @@ def main(argv: list[str] | None = None) -> int:
                 peor = max(peor, 2)
                 continue
             r = analizar_dominio(dns, d)
+            resultados.append(r)
             peor = max(peor, {"protegido": 0, "parcial": 1, "suplantable": 1, "error": 2}[r.veredicto])
             if a.json:
                 salida_json.append(asdict(r))
@@ -580,6 +829,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(informe_texto(r))
         if a.json:
             print(json.dumps(salida_json, ensure_ascii=False, indent=2))
+        if a.html and resultados:
+            with open(a.html, "w", encoding="utf-8") as fh:
+                fh.write(informe_html(resultados))
+            print(f"Informe HTML guardado en: {a.html}", file=sys.stderr)
         return peor
 
     filas = ejecutar_lote(dns, leer_csv(a.csv), a.hilos, a.pausa, not a.sin_dkim)

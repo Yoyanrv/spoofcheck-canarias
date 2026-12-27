@@ -4,7 +4,7 @@
 
 **¿Pueden suplantar a tu empresa por email?**
 
-Herramienta en Python que revisa los registros DNS públicos de un dominio (SPF, DMARC, DKIM, MTA-STS y TLS-RPT) y te dice, en lenguaje claro, si alguien podría enviar correos haciéndose pasar por esa empresa.
+Herramienta en Python que revisa los registros DNS públicos de un dominio (SPF, DMARC, DKIM, MTA-STS, TLS-RPT y BIMI) y te dice, en lenguaje claro, si alguien podría enviar correos haciéndose pasar por esa empresa.
 
 El fraude del CEO, las facturas falsas con un IBAN cambiado y el phishing "de tu banco" o "de tu proveedor" funcionan porque muchos dominios no tienen una política DMARC que bloquee los correos falsos.
 
@@ -16,11 +16,23 @@ El fraude del CEO, las facturas falsas con un IBAN cambiado y el phishing "de tu
 
 ## Instalación
 
+Con pip, directamente desde GitHub. Se instala el comando `spoofcheck`:
+
+```bash
+pip install git+https://github.com/Yoyanrv/spoofcheck-canarias.git
+spoofcheck dominio miempresa.es
+```
+
+O clonando el repositorio:
+
 ```bash
 git clone https://github.com/Yoyanrv/spoofcheck-canarias.git
 cd spoofcheck-canarias
 pip install -r requirements.txt
+python spoofcheck.py dominio miempresa.es
 ```
+
+En los ejemplos de abajo, si lo instalaste con pip, puedes escribir `spoofcheck` en lugar de `python spoofcheck.py`.
 
 ## Uso
 
@@ -43,7 +55,7 @@ python spoofcheck.py dominio miempresa.es
     - DMARC sin 'rua': la empresa no recibe informes de quién envía en su nombre.
 ```
 
-Opciones útiles: `--json` para obtener JSON, y `--dns 1.1.1.1,9.9.9.9` si tu red filtra el DNS (va antes del subcomando: `python spoofcheck.py --dns 1.1.1.1,9.9.9.9 dominio miempresa.es`).
+Opciones útiles: `--html informe.html` para guardar además un informe que se abre en el navegador, con lo que hay que revisar y cómo arreglarlo; `--json` para obtener JSON; y `--dns 1.1.1.1,9.9.9.9` si tu red filtra el DNS (va antes del subcomando: `python spoofcheck.py --dns 1.1.1.1,9.9.9.9 dominio miempresa.es`).
 
 ### Analizar un lote (para estudios)
 
@@ -74,8 +86,10 @@ Además, la herramienta avisa de:
 - SPF con más de 10 consultas DNS (RFC 7208), que muchos receptores dan por inválido.
 - DMARC sin informes (`rua`) o con subdominios desprotegidos (`sp=none`).
 - Dominios sin MX que, aunque no reciban correo, se pueden suplantar igual.
+- Claves DKIM RSA de menos de 1024 bits, que los receptores deben ignorar (RFC 8301). También mide el tamaño de cada clave y no cuenta las claves revocadas (`p=` vacío).
+- BIMI (el logo de la empresa en el buzón) publicado sin DMARC en `quarantine` o `reject`, que es cuando no funciona.
 
-**Limitación:** DKIM no se puede enumerar. Se prueban selectores habituales (`google`, `selector1`, `default`...), así que "no encontrado" no significa "no existe".
+**Limitación:** DKIM no se puede enumerar. Se prueban unos 30 selectores habituales (`google`, `selector1`, `default`, `k1`, `zoho`...), así que "no encontrado" no significa "no existe".
 
 ## Cómo arreglarlo (resumen)
 
@@ -96,6 +110,8 @@ Además, la herramienta avisa de:
 pip install pytest
 python -m pytest -q
 ```
+
+Las versiones exactas de las dependencias están fijadas en `uv.lock` (y, con hashes, en `requirements-ci.txt` para la CI).
 
 ## Autor
 

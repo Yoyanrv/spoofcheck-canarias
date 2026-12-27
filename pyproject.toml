@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spoofcheck-canarias"
+dynamic = ["version"]
+description = "¿Pueden suplantar a tu empresa por email? Revisa SPF, DMARC, DKIM, MTA-STS, TLS-RPT y BIMI con DNS público."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Johan Rodríguez Velázquez" }]
+dependencies = ["dnspython>=2.4"]
+keywords = ["email", "spf", "dmarc", "dkim", "seguridad", "dns"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: Console",
+    "Topic :: Communications :: Email",
+    "Topic :: Security",
+]
+
+[project.urls]
+Repositorio = "https://github.com/Yoyanrv/spoofcheck-canarias"
+
+# Al instalar con pip se crea el comando "spoofcheck"
+[project.scripts]
+spoofcheck = "spoofcheck:main"
+
+[tool.setuptools]
+py-modules = ["spoofcheck"]
+
+[tool.setuptools.dynamic]
+version = { attr = "spoofcheck.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
