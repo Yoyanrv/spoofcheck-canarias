@@ -71,6 +71,22 @@ Banca y seguros es el único sector donde la mayoría está protegida. En los de
 
 No se muestran por separado La Gomera ni El Hierro, porque tienen menos de 10 empresas. Tampoco se muestran 563 empresas turísticas de venta online cuya isla no consta en el registro. Todas ellas sí cuentan en el total y en su sector.
 
+## Actualización del 27 de diciembre: claves DKIM (spoofcheck 0.2)
+
+Las 4.277 empresas se volvieron a analizar el 27 de diciembre de 2026 con la versión 0.2 de spoofcheck, que además mide el tamaño de las claves DKIM. El veredicto general apenas cambió en esos seis días: 79 % suplantable, 12 % parcial y 8 % protegido. Solo 5 empresas cambiaron de grupo y 8 dominios no respondieron.
+
+| DKIM | Empresas | % |
+|---|---:|---:|
+| DKIM encontrado en los selectores habituales | 1.631 | 38 % del total |
+| Clave más corta de 2.048 bits o más | 818 | 50 % de las que tienen DKIM |
+| Clave más corta de 1.024 bits (el mínimo aceptado) | 800 | 49 % de las que tienen DKIM |
+| Clave de menos de 1.024 bits (débil, se ignora) | 2 | 0,1 % de las que tienen DKIM |
+
+- En 11 empresas con DKIM no se pudo medir la clave.
+- DKIM no se puede enumerar: que no se encuentre en los 30 selectores habituales no significa que no exista. El 38 % es un mínimo.
+- La mitad de las empresas con DKIM firma con claves de 1.024 bits. Siguen siendo válidas, pero hoy se recomiendan 2.048.
+- Solo 40 empresas (0,9 %) publican BIMI, el logo de la marca en el buzón.
+
 ## Método
 
 1. **De dónde salen las webs** (todas son fuentes públicas):
