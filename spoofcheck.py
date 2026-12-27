@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # Selectores DKIM habituales (Google Workspace, Microsoft 365, cPanel, etc.).
 # DKIM no se puede enumerar: si no lo encontramos NO significa que no exista.
@@ -771,7 +771,7 @@ def ruta_salida(ruta: str, extensiones: tuple[str, ...]) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="¿Pueden suplantar a tu empresa por email?")
+    ap = argparse.ArgumentParser(prog="spoofcheck", description="¿Pueden suplantar a tu empresa por email?")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("--dns", type=_lista_dns, action="extend", default=None,
                     help="Servidores DNS separados por comas (p. ej. 1.1.1.1,9.9.9.9). "

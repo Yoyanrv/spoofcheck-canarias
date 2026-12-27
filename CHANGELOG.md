@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.2.1 (diciembre 2026)
+
+- `spoofcheck --version` y la ayuda muestran solo `spoofcheck`, sin la ruta completa de Python (se veía así en Windows).
+
 ## 0.2.0 (diciembre 2026)
 
 - **DKIM:** mide el tamaño de cada clave (RSA o Ed25519) y avisa si es de menos de 1024 bits. Las claves revocadas (`p=` vacío) ya no cuentan como DKIM activo. Pasa de 15 a 30 selectores probados (Zoho, Proton, Mailjet, HubSpot...).

@@ -246,3 +246,10 @@ def test_rutas_de_salida_se_validan(tmp_path):
         sc.ruta_salida(str(tmp_path / "no-existe" / "x.html"), (".html",))
     with pytest.raises(SystemExit):
         sc.main(["--sin-canario", "dominio", "ejemplo.es", "--html", "informe.txt"])
+
+
+def test_version_muestra_nombre_corto(capsys):
+    import pytest
+    with pytest.raises(SystemExit):
+        sc.main(["--version"])
+    assert capsys.readouterr().out.strip() == f"spoofcheck {sc.__version__}"
