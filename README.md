@@ -111,6 +111,8 @@ pip install pytest
 python -m pytest -q
 ```
 
+Las versiones exactas de las dependencias están fijadas en `uv.lock` (y, con hashes, en `requirements-ci.txt` para la CI).
+
 ## Autor
 
 **Johan Rodríguez Velázquez**, técnico de ciberseguridad en Gran Canaria. [LinkedIn](https://www.linkedin.com/in/johanrove/) · [GitHub](https://github.com/Yoyanrv)

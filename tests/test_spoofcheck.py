@@ -235,3 +235,14 @@ def test_resumen_cuenta_dkim_y_bimi():
     assert "DKIM encontrado en selectores habituales: 1" in md
     assert "Claves DKIM débiles (menos de 1024 bits): 1" in md
     assert "BIMI publicado: 1" in md
+
+
+def test_rutas_de_salida_se_validan(tmp_path):
+    import pytest
+    assert sc.ruta_salida(str(tmp_path / "informe.html"), (".html",)).name == "informe.html"
+    with pytest.raises(SystemExit):
+        sc.ruta_salida(str(tmp_path / "spoofcheck.py"), (".html",))   # extensión no válida
+    with pytest.raises(SystemExit):
+        sc.ruta_salida(str(tmp_path / "no-existe" / "x.html"), (".html",))
+    with pytest.raises(SystemExit):
+        sc.main(["--sin-canario", "dominio", "ejemplo.es", "--html", "informe.txt"])

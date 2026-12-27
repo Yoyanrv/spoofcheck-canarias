@@ -36,6 +36,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from pathlib import Path
 
 __version__ = "0.2.0"
 
@@ -754,6 +755,21 @@ def _lista_dns(valor: str) -> list[str]:
     return servidores
 
 
+def ruta_salida(ruta: str, extensiones: tuple[str, ...]) -> Path:
+    """Comprueba una ruta de salida antes de escribir en ella.
+
+    Solo acepta las extensiones esperadas (así un error al escribir, como
+    --html spoofcheck.py, no machaca el propio programa ni otros archivos)
+    y exige que la carpeta de destino ya exista.
+    """
+    destino = Path(ruta).expanduser().resolve()
+    if destino.suffix.lower() not in extensiones:
+        raise SystemExit(f"La salida '{ruta}' debe terminar en {' o '.join(extensiones)}.")
+    if destino.is_dir() or not destino.parent.is_dir():
+        raise SystemExit(f"No se puede escribir en '{ruta}': revisa la carpeta.")
+    return destino
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="¿Pueden suplantar a tu empresa por email?")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -782,6 +798,12 @@ def main(argv: list[str] | None = None) -> int:
     p2.add_argument("--sin-dkim", action="store_true", help="No probar selectores DKIM (más rápido)")
 
     a = ap.parse_args(argv)
+    # Validar las rutas de salida antes de hacer ninguna consulta DNS
+    if a.modo == "dominio" and a.html:
+        a.html = ruta_salida(a.html, (".html", ".htm"))
+    if a.modo == "lote":
+        a.salida = ruta_salida(a.salida, (".csv",))
+        a.resumen = ruta_salida(a.resumen, (".md",))
     dns = DNSClient(timeout=a.timeout, nameservers=a.dns)
     if not a.sin_canario and not comprobar_dns_funciona(dns):
         print("ERROR: el DNS no devuelve registros DMARC de dominios conocidos "
